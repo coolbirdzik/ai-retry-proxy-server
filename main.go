@@ -27,9 +27,7 @@ func main() {
 	if err := level.UnmarshalText([]byte(cfg.Proxy.LogLevel)); err != nil {
 		level = slog.LevelInfo
 	}
-	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{
-		Level: level,
-	})))
+	slog.SetDefault(slog.New(newColorHandler(os.Stderr, level)))
 
 	// Log configured provider endpoints.
 	for id, p := range cfg.Provider {
@@ -41,7 +39,12 @@ func main() {
 		)
 	}
 
-	proxy := newProxy(cfg)
+	reqLog, err := newRequestLogger()
+	if err != nil {
+		slog.Warn("request logging disabled", "error", err)
+	}
+
+	proxy := newProxy(cfg, reqLog)
 
 	slog.Info("retry-proxy listening",
 		"addr", cfg.Proxy.Listen,

@@ -39,12 +39,14 @@ var hopByHopHeaders = map[string]bool{
 type Proxy struct {
 	cfg    *Config
 	client *http.Client
+	reqLog *RequestLogger
 }
 
 // newProxy creates a Proxy from cfg.
-func newProxy(cfg *Config) *Proxy {
+func newProxy(cfg *Config, reqLog *RequestLogger) *Proxy {
 	return &Proxy{
-		cfg: cfg,
+		cfg:    cfg,
+		reqLog: reqLog,
 		client: &http.Client{
 			Transport: &http.Transport{
 				MaxIdleConns:        200,
@@ -99,6 +101,16 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	log := slog.With("provider", providerID, "method", r.Method, "path", upstreamPath)
 
+	// Pre-compute upstream URL for logging (same logic as doRequest).
+	origin, _ := provider.upstreamOrigin()
+	upstreamURL := origin + upstreamPath
+	if r.URL.RawQuery != "" {
+		upstreamURL += "?" + r.URL.RawQuery
+	}
+
+	// Buffer to capture the full response body for logging.
+	var logBuf bytes.Buffer
+
 	// ── 3. Retry loop ─────────────────────────────────────────────────────────
 	var lastStatus int
 	var lastErr error
@@ -120,6 +132,11 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 
+		// Log outgoing upstream request.
+		if p.reqLog != nil {
+			p.reqLog.LogRequest(r.Method, upstreamURL, r.Header, bodyBytes)
+		}
+
 		resp, err := p.doRequest(r.Context(), r, providerID, &provider, upstreamPath, bodyBytes)
 		if err != nil {
 			lastErr = err
@@ -128,15 +145,18 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 
-		if p.shouldRetry(resp.StatusCode) {
+		// Peek at the first 512 bytes of the body so we can check body-match
+		// retry patterns. The body is reconstructed so it can still be forwarded
+		// if we decide not to retry.
+		snippet, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		resp.Body = io.NopCloser(io.MultiReader(bytes.NewReader(snippet), resp.Body))
+
+		if p.shouldRetry(resp.StatusCode) || p.shouldRetryOnBody(snippet) {
 			lastStatus = resp.StatusCode
 			retryAfterSec := parseRetryAfter(resp.Header.Get("Retry-After"))
+			resp.Body.Close() // drain remaining body to allow connection reuse
 
-			// Drain body to allow connection reuse, but keep a snippet for logs.
-			snippet, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-			resp.Body.Close()
-
-			log.Warn("retryable status from upstream",
+			log.Warn("retryable response from upstream",
 				"status", resp.StatusCode,
 				"attempt", attempt+1,
 				"body_preview", strings.TrimSpace(string(snippet)),
@@ -162,7 +182,10 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			"attempt", attempt+1,
 			"content_type", resp.Header.Get("Content-Type"),
 		)
-		p.forwardResponse(w, resp)
+		p.forwardResponse(w, resp, &logBuf)
+		if p.reqLog != nil {
+			p.reqLog.LogResponse(resp.StatusCode, resp.Header, logBuf.Bytes())
+		}
 		return
 	}
 
@@ -202,6 +225,21 @@ func splitProviderPath(path string) (providerID, rest string) {
 func (p *Proxy) shouldRetry(code int) bool {
 	for _, c := range p.cfg.Proxy.Retry.RetryOn {
 		if code == c {
+			return true
+		}
+	}
+	return false
+}
+
+// shouldRetryOnBody returns true if the response body snippet contains any of
+// the configured retry_on_body substrings.
+func (p *Proxy) shouldRetryOnBody(snippet []byte) bool {
+	if len(snippet) == 0 {
+		return false
+	}
+	s := string(snippet)
+	for _, pattern := range p.cfg.Proxy.Retry.RetryOnBody {
+		if pattern != "" && strings.Contains(s, pattern) {
 			return true
 		}
 	}
@@ -295,7 +333,8 @@ func (p *Proxy) doRequest(
 
 // forwardResponse streams the upstream response back to the client.
 // For SSE (text/event-stream), each chunk is flushed immediately.
-func (p *Proxy) forwardResponse(w http.ResponseWriter, resp *http.Response) {
+// If captureBuf is non-nil, the full response body is tee'd into it for logging.
+func (p *Proxy) forwardResponse(w http.ResponseWriter, resp *http.Response, captureBuf *bytes.Buffer) {
 	defer resp.Body.Close()
 
 	for key, values := range resp.Header {
@@ -308,11 +347,16 @@ func (p *Proxy) forwardResponse(w http.ResponseWriter, resp *http.Response) {
 	}
 	w.WriteHeader(resp.StatusCode)
 
+	var bodyReader io.Reader = resp.Body
+	if captureBuf != nil {
+		bodyReader = io.TeeReader(resp.Body, captureBuf)
+	}
+
 	if strings.Contains(resp.Header.Get("Content-Type"), "text/event-stream") {
 		flusher, canFlush := w.(http.Flusher)
 		buf := make([]byte, 4096)
 		for {
-			n, readErr := resp.Body.Read(buf)
+			n, readErr := bodyReader.Read(buf)
 			if n > 0 {
 				if _, writeErr := w.Write(buf[:n]); writeErr != nil {
 					return
@@ -326,7 +370,7 @@ func (p *Proxy) forwardResponse(w http.ResponseWriter, resp *http.Response) {
 			}
 		}
 	} else {
-		io.Copy(w, resp.Body) //nolint:errcheck
+		io.Copy(w, bodyReader) //nolint:errcheck
 	}
 }
 

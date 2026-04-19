@@ -114,6 +114,11 @@ type RetryConfig struct {
 
 	// RetryOn is the list of HTTP status codes that trigger a retry.
 	RetryOn []int `json:"retry_on"`
+
+	// RetryOnBody is a list of substrings; if the upstream response body contains
+	// any of them the request is retried regardless of status code.
+	// Example: ["No compatible Claude accounts available"]
+	RetryOnBody []string `json:"retry_on_body"`
 }
 
 func (rc *RetryConfig) parsedInitialDelay() time.Duration {
