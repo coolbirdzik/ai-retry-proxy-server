@@ -1,0 +1,96 @@
+{
+  // ── Provider section ────────────────────────────────────────────────────────
+  // Same format as OpenCode's opencode.json "provider" block.
+  // The proxy exposes each provider at:  http://localhost:8080/{provider-id}/...
+  //
+  // options.baseURL  – the upstream server.  The proxy forwards requests to
+  //                    scheme://host extracted from this URL, so the path
+  //                    component here should match what your client sends.
+  //                    Example: baseURL "https://api.openai.com/v1" means the
+  //                    upstream receives paths like /v1/chat/completions.
+  //
+  // options.apiKey   – injected into every outgoing request.
+  //                    Supports ${ENV_VAR} expansion.
+  //                    If omitted, the client's own auth header is forwarded.
+  //
+  // options.headers  – extra static headers added to upstream requests.
+  "provider": {
+
+    // ── OpenAI ──────────────────────────────────────────────────────────────
+    // Proxy endpoint:  http://localhost:8080/openai/v1/...
+    "openai": {
+      "npm": "@ai-sdk/openai",
+      "name": "OpenAI",
+      "options": {
+        "baseURL": "https://api.openai.com/v1",
+        "apiKey": "${OPENAI_API_KEY}"
+      }
+    },
+
+    // ── Anthropic ────────────────────────────────────────────────────────────
+    // Proxy endpoint:  http://localhost:8080/anthropic/v1/...
+    // The "npm" field triggers Anthropic-style auth (x-api-key header).
+    "anthropic": {
+      "npm": "@ai-sdk/anthropic",
+      "name": "Anthropic",
+      "options": {
+        "baseURL": "https://api.anthropic.com/v1",
+        "apiKey": "${ANTHROPIC_API_KEY}"
+      }
+    },
+
+    // ── Example: OpenRouter ──────────────────────────────────────────────────
+    // Proxy endpoint:  http://localhost:8080/openrouter/v1/...
+    // "openrouter": {
+    //   "npm": "@ai-sdk/openai-compatible",
+    //   "name": "OpenRouter",
+    //   "options": {
+    //     "baseURL": "https://openrouter.ai/api/v1",
+    //     "apiKey": "${OPENROUTER_API_KEY}",
+    //     "headers": {
+    //       "HTTP-Referer": "https://yourapp.com"
+    //     }
+    //   }
+    // },
+
+    // ── Example: local Ollama ────────────────────────────────────────────────
+    // Proxy endpoint:  http://localhost:8080/ollama/v1/...
+    // "ollama": {
+    //   "npm": "@ai-sdk/openai-compatible",
+    //   "name": "Ollama (local)",
+    //   "options": {
+    //     "baseURL": "http://localhost:11434/v1"
+    //   }
+    // }
+  },
+
+  // ── Proxy settings (not part of OpenCode format) ────────────────────────────
+  "proxy": {
+    // Address to listen on.
+    "listen": "0.0.0.0:9081",
+
+    // Log level: debug | info | warn | error
+    "log_level": "info",
+
+    "retry": {
+      // Total number of tries (1 = no retry, 5 = original + 4 retries).
+      "max_attempts": 200,
+
+      // Delay before the first retry.
+      "initial_delay": "500ms",
+
+      // Hard cap on exponential backoff.
+      "max_delay": "5s",
+
+      // Multiply delay by this factor on each attempt.
+      "multiplier": 2.0,
+
+      // Add ±50 % randomness to reduce thundering-herd effects.
+      "jitter": true,
+
+      // HTTP status codes that trigger a retry.
+      // For 429 responses, the Retry-After header is honoured if present.
+      "retry_on": [429, 500, 502, 503, 504]
+    }
+  }
+}

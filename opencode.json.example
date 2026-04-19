@@ -1,0 +1,54 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+
+  // Point each provider's baseURL at the retry-proxy.
+  // Pattern:  http://localhost:8080/{provider-id}/v1
+  //
+  // The proxy strips the /{provider-id} prefix and forwards the rest to the
+  // real upstream, retrying automatically on 429 / 5xx errors.
+  "provider": {
+
+    // ── OpenAI (via retry-proxy) ─────────────────────────────────────────────
+    "openai": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "OpenAI",
+      "options": {
+        "baseURL": "http://localhost:8080/openai/v1"
+        // No apiKey needed here if the proxy config has apiKey set.
+        // If proxy.options.apiKey is empty, add your key here so it's forwarded:
+        // "apiKey": "sk-..."
+      },
+      "models": {
+        "gpt-4o":         { "name": "GPT-4o" },
+        "gpt-4o-mini":    { "name": "GPT-4o Mini" },
+        "o3":             { "name": "o3" },
+        "o4-mini":        { "name": "o4-mini" }
+      }
+    },
+
+    // ── Anthropic (via retry-proxy) ──────────────────────────────────────────
+    // @ai-sdk/anthropic appends /v1/messages to baseURL, so we include /v1.
+    "anthropic": {
+      "npm": "@ai-sdk/anthropic",
+      "name": "Anthropic",
+      "options": {
+        "baseURL": "http://localhost:8080/anthropic/v1"
+        // "apiKey": "sk-ant-..."
+      },
+      "models": {
+        "claude-sonnet-4-5": {
+          "name": "Claude Sonnet 4.5",
+          "limit": { "context": 200000, "output": 16000 }
+        },
+        "claude-opus-4-5": {
+          "name": "Claude Opus 4.5",
+          "limit": { "context": 200000, "output": 16000 }
+        },
+        "claude-haiku-3-5": {
+          "name": "Claude Haiku 3.5",
+          "limit": { "context": 200000, "output": 8192 }
+        }
+      }
+    }
+  }
+}
