@@ -15,7 +15,6 @@
   //
   // options.headers  – extra static headers added to upstream requests.
   "provider": {
-
     // ── OpenAI ──────────────────────────────────────────────────────────────
     // Proxy endpoint:  http://localhost:8080/openai/v1/...
     "openai": {
@@ -37,7 +36,7 @@
         "baseURL": "https://api.anthropic.com/v1",
         "apiKey": "${ANTHROPIC_API_KEY}"
       }
-    },
+    }
 
     // ── Example: OpenRouter ──────────────────────────────────────────────────
     // Proxy endpoint:  http://localhost:8080/openrouter/v1/...
@@ -90,7 +89,13 @@
 
       // HTTP status codes that trigger a retry.
       // For 429 responses, the Retry-After header is honoured if present.
-      "retry_on": [429, 500, 502, 503, 504]
+      "retry_on": [429, 500, 502, 503, 504],
+      // Retry if the upstream response body contains any of these substrings,
+      // regardless of status code.
+      "retry_on_body": [
+        "No compatible Claude accounts available",
+        "overloaded_error"
+      ]
     }
   }
 }
